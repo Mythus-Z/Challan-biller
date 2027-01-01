@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Challan Tally</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#fbfcfe;--ink:#172554;--dim:#64708f;--rule:#cbd5ea;--tag:#ffd84d;--bad:#b42318;--ok:#16743f}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101728;--ink:#e8edfb;--dim:#9aa6c4;--rule:#2d3a58;--bad:#ff8a7a;--ok:#6fd598}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:18px 'Barlow Semi Condensed',system-ui,sans-serif;font-variant-numeric:tabular-nums;padding:env(safe-area-inset-top) 16px 130px;max-width:520px;margin:auto;min-height:100vh;touch-action:pan-y}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+h1{font-size:30px}
+button,input{font:inherit;color:inherit}
+button{background:none;border:1.5px solid var(--rule);border-radius:8px;padding:8px 14px}
+input{width:100%;min-width:0;background:none;border:0;border-bottom:2px solid var(--ink);padding:8px 2px;font-size:22px}
+form{display:grid;grid-template-columns:1.2fr .8fr 1fr auto;gap:10px;align-items:end}
+label{font-size:15px;color:var(--dim)}
+.add{background:var(--tag);color:#172554;border:0;font-weight:700;height:46px}
+.row{display:grid;grid-template-columns:1.2fr .7fr .9fr 1.2fr;gap:6px;padding:12px 2px;border-bottom:1px solid var(--rule)}
+.row span:not(:first-child){text-align:right}
+.head{font-size:15px;color:var(--dim)}
+.done{opacity:.4;text-decoration:line-through}
+.note{color:var(--dim);padding:22px 0;text-align:center}
+.bad{color:var(--bad)}.ok{color:var(--ok)}
+.check{display:flex;gap:10px;align-items:center;margin-top:18px}
+.check input{width:140px}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#172554;color:#fff;border:0;border-top:5px solid var(--tag);border-radius:0;padding:12px 20px calc(12px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;text-align:left}
+#bar b{font-size:28px}
+#toast{position:fixed;left:12px;right:12px;bottom:105px;background:var(--tag);color:#172554;border-radius:10px;padding:12px 16px;display:none;justify-content:space-between;gap:10px;align-items:center}
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><button id="side"></button></header>
+<main id="main"></main>
+<div id="toast" role="status"></div>
+<button id="bar"></button>
+<script>
+const KEY='challanTally';
+let s={pages:[[]],at:0,rates:{},printed:[],done:{}};
+try{s=Object.assign(s,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+let list=false,edit=null,timer,armed=false;
+const $=id=>document.getElementById(id);
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){toast('Could not save on this phone. Keep this tab open.')}};
+const esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const money=n=>'₹'+n.toLocaleString('en-IN',{maximumFractionDigits:2});
+const amt=r=>Math.round(r.q*r.r*100)/100;
+const sum=rows=>({q:rows.reduce((a,r)=>a+r.q,0),a:Math.round(rows.reduce((a,r)=>a+amt(r),0)*100)/100});
+const merged=()=>{const m={};s.pages.flat().forEach(r=>{const k=r.s+'|'+r.r;(m[k]=m[k]||{s:r.s,r:r.r,q:0,k}).q+=r.q});return Object.values(m).sort((a,b)=>a.s.localeCompare(b.s,undefined,{numeric:true})||a.r-b.r)};
+
+function toast(msg,label,fn){
+  const t=$('toast');t.innerHTML='<span>'+esc(msg)+'</span>';
+  if(label){const b=document.createElement('button');b.textContent=label;b.onclick=()=>{t.style.display='none';fn()};t.append(b)}
+  t.style.display='flex';clearTimeout(timer);timer=setTimeout(()=>t.style.display='none',6000);
+}
+const row=(r,attr,cls='')=>`<div class="row ${cls}" ${attr}><span>${esc(r.s)}</span><span>${r.q}</span><span>${r.r}</span><span>${money(amt(r))}</span></div>`;
+const head='<div class="row head"><span>Style</span><span>Qty</span><span>Rate</span><span>Amount</span></div>';
+
+function draw(){
+  const m=$('main'),all=sum(s.pages.flat());
+  $('title').textContent=list?'Final list':'Page #'+(s.at+1);
+  $('side').textContent=list?'Back to pages':'of '+s.pages.length+' · + New';
+  if(list){
+    const rows=merged(),seen={};rows.forEach(r=>seen[r.s]=(seen[r.s]||0)+1);
+    const two=Object.keys(seen).filter(k=>seen[k]>1);
+    const pageAdd=s.pages.map((p,i)=>'#'+(i+1)+': '+sum(p).q+' pcs, '+money(sum(p).a)).join('<br>');
+    m.innerHTML=(two.length?`<p class="bad">Check these styles, they have two rates: ${esc(two.join(', '))}</p>`:'')
+      +head+rows.map((r,i)=>row(r,`data-m="${i}"`,s.done[r.k+'|'+r.q]?'done':'')).join('')
+      +`<p class="note">Tap a line after you write it on the bill.</p><p>${pageAdd}</p><p class="check"><button id="reset">Start a new bill</button></p>`;
+    $('reset').onclick=()=>{
+      if(!armed){armed=true;$('reset').textContent='Tap again to erase all pages';return}
+      const old=JSON.stringify(s);s={pages:[[]],at:0,rates:s.rates,printed:[],done:{}};list=false;save();draw();
+      toast('New bill started','Undo',()=>{s=JSON.parse(old);save();draw()});
+    };
+  }else{
+    const p=s.pages[s.at],e=edit===null?null:p[edit];
+    m.innerHTML=`<form id="f" autocomplete="off">
+      <label>Style no.<input id="st" inputmode="numeric" enterkeyhint="next" value="${e?esc(e.s):''}" required></label>
+      <label>Qty<input id="qt" type="number" inputmode="numeric" min="1" step="1" value="${e?e.q:''}" required></label>
+      <label>Rate<input id="rt" type="number" inputmode="decimal" min="0" step="any" value="${e?e.r:''}" required></label>
+      <button class="add">${e?'Save':'Add'}</button></form>`
+      +(p.length?head+p.map((r,i)=>row(r,`data-i="${i}"`)).join('')+'<p class="note">Tap a line to edit. Swipe it left to delete.</p>'
+        :'<p class="note">Type the first line of this challan page.<br>Swipe left or right to change pages.</p>')
+      +`<label class="check">Total printed on challan <input id="pr" type="number" inputmode="decimal" value="${s.printed[s.at]??''}"></label><p id="res"></p>`;
+    const check=()=>{const v=$('pr').value,d=Math.round((sum(p).a-v)*100)/100;
+      $('res').className=d?'bad':'ok';
+      $('res').textContent=v===''?'':d?'Does not match. Your entries are '+money(Math.abs(d))+(d>0?' more.':' less.'):'Matches the challan ✓'};
+    $('pr').oninput=()=>{s.printed[s.at]=$('pr').value===''?null:+$('pr').value;save();check()};check();
+    $('st').oninput=()=>{const r=s.rates[$('st').value.trim()];if(edit===null)$('rt').value=r??''};
+    $('st').onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();$('qt').focus()}};
+    $('f').onsubmit=ev=>{ev.preventDefault();
+      const r={s:$('st').value.trim().toUpperCase(),q:+$('qt').value,r:+$('rt').value};if(!r.s)return;
+      if(edit===null)p.push(r);else p[edit]=r;
+      s.rates[r.s]=r.r;edit=null;save();draw();$('st').focus()};
+  }
+  $('bar').innerHTML=list?`<span>Total, ${all.q} pcs</span><b>${money(all.a)}</b>`
+    :`<span>This page: ${sum(s.pages[s.at]).q} pcs, ${money(sum(s.pages[s.at]).a)}<br><small>Tap for final list</small></span><b>${money(all.a)}</b>`;
+}
+function go(n){
+  if(list||n<0)return;
+  if(n>=s.pages.length){if(!s.pages[s.at].length)return;s.pages.push([])}
+  const from=s.at,t=sum(s.pages[from]),pr=s.printed[from];
+  s.at=n;edit=null;save();draw();scrollTo(0,0);
+  toast(`Page #${from+1}: ${t.q} pcs, ${money(t.a)}`+(pr==null?'':Math.abs(pr-t.a)<.005?' ✓ matches':' ✗ does not match'),'Go back',()=>go(from));
+}
+$('side').onclick=()=>{if(list){list=false;draw()}else{const last=s.pages.length-1;go(s.pages[last].length?last+1:last)}};
+$('bar').onclick=()=>{list=!list;armed=false;edit=null;draw();scrollTo(0,0)};
+
+let x,y,target,swiped=false;
+document.addEventListener('touchstart',e=>{x=e.touches[0].clientX;y=e.touches[0].clientY;target=e.target;swiped=false},{passive:true});
+document.addEventListener('touchend',e=>{
+  const dx=e.changedTouches[0].clientX-x,dy=e.changedTouches[0].clientY-y;
+  if(list||Math.abs(dx)<70||Math.abs(dx)<2*Math.abs(dy)||target.closest('input,#bar,#toast'))return;
+  swiped=true;
+  const line=target.closest('[data-i]');
+  if(line&&dx<0){
+    const p=s.pages[s.at],i=+line.dataset.i,[r]=p.splice(i,1);edit=null;save();draw();
+    toast('Deleted style '+r.s,'Undo',()=>{p.splice(i,0,r);save();draw()});
+  }else go(s.at+(dx<0?1:-1));
+},{passive:true});
+$('main').onclick=e=>{
+  if(swiped){swiped=false;return}
+  const a=e.target.closest('[data-i]'),b=e.target.closest('[data-m]');
+  if(a){edit=+a.dataset.i;draw();scrollTo(0,0)}
+  if(b){const r=merged()[b.dataset.m],k=r.k+'|'+r.q;s.done[k]=!s.done[k];save();draw()}
+};
+draw();
+</script>
+</body>
+</html>
